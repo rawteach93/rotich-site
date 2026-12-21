@@ -377,11 +377,13 @@
     if ($('#dwall')) G.from('.piece', { opacity: 0, x: 160, rotationY: -26, transformPerspective: 1100, transformOrigin: '0% 50%', duration: 1.3, ease: 'expo.out', stagger: 0.1, clearProps: 'transform', scrollTrigger: { trigger: '#dwall', start: 'top 85%', once: true } });
     G.from('.role', { opacity: 0, y: 30, duration: 0.8, ease: 'power3.out', stagger: 0.08, scrollTrigger: { trigger: '.roles', start: 'top 85%', once: true } });
     const chips = $$('.fchip');
-    G.set(chips, { opacity: 0, scale: 0.6, y: 14 });
-    ST.create({ trigger: '.design .sec-head', start: 'top 72%', once: true, onEnter: () => {
-      Sound.pop();
-      G.to(chips, { opacity: 1, scale: 1, y: 0, duration: 0.8, ease: 'back.out(2)', stagger: 0.09, clearProps: 'transform', onComplete: () => chips.forEach((c) => c.classList.add('bob')) });
-    } });
+    if (chips.length) {
+      G.set(chips, { opacity: 0, scale: 0.6, y: 14 });
+      ST.create({ trigger: '.design .sec-head', start: 'top 72%', once: true, onEnter: () => {
+        Sound.pop();
+        G.to(chips, { opacity: 1, scale: 1, y: 0, duration: 0.8, ease: 'back.out(2)', stagger: 0.09, clearProps: 'transform', onComplete: () => chips.forEach((c) => c.classList.add('bob')) });
+      } });
+    }
     // story chapters stack: the one underneath settles back as the next slides over it
     const mq = matchMedia('(min-width: 900px) and (min-height: 660px)');
     if (mq.matches) {
