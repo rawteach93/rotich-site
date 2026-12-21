@@ -5,7 +5,7 @@ Writes three versions of the same page:
   .build/full/     every section, including stand-ins, for checking locally
   .build/preview/  the full page with libraries and fonts from public CDNs, for the private Claude preview
 Every section is static HTML, so the page reads without script; site.js only enhances it."""
-import json, html, re, shutil, sys
+import hashlib, json, html, re, shutil, sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -277,11 +277,12 @@ def head():
 
 
 def intro():
-    frames = ''.join(f'<img src="img/{s}-m.webp" alt="" decoding="async">' for s, *_ in HERO_FRAMES)
+    # One photo only: Rotich with his Canon. It is the file the front page opens on, so nothing extra is fetched.
+    s = HERO_FRAMES[0][0]
     return f'''
 <div class="intro" id="intro">
   <div class="intro-inner">
-    <div class="intro-frame" id="intro-frame">{frames}</div>
+    <div class="intro-frame" id="intro-frame"><img src="img/{s}-l.webp" alt="" decoding="async" fetchpriority="high"></div>
     <p class="intro-count mono" aria-live="polite"><span id="intro-count">0</span>%</p>
     <div class="intro-enter" id="intro-enter" hidden>
       <button class="btn btn-solid" type="button" data-enter="sound">Enter with sound</button>
@@ -320,7 +321,7 @@ def hero():
     frames = [dict(src=f'img/{s}-l.webp', alt=IMG[s]['alt'], fx=fx, fy=fy, f=f, lum=IMG[s]['lum'], grid=IMG[s]['grid'], w=IMG[s]['l'][0], h=IMG[s]['l'][1])
               for s, fx, fy, f in HERO_FRAMES]
     w, h = IMG[s0]['l']
-    strip = ''.join(f'<button class="strip-btn" type="button" data-frame="{n}" aria-pressed="{"true" if n == 0 else "false"}" aria-label="Frame {n + 1}: {E(IMG[s]["alt"])}">{img(s, "m", alt="")}</button>'
+    strip = ''.join(f'<button class="strip-btn" type="button" data-frame="{n}" aria-pressed="{"true" if n == 0 else "false"}" aria-label="Frame {n + 1}: {E(IMG[s]["alt"])}">{img(s, "s", alt="", lazy=False)}</button>'
                     for n, (s, *_r) in enumerate(HERO_FRAMES))
     return f'''
 <main id="main">
@@ -416,7 +417,7 @@ def piece(pc, st):
         tw, th = TEARS[pc['sheet']]
         label = f'{pc["outlet"]}, {pc["date"]}, page {pc["page"]}: {pc["head"]}. Open the e-paper (opens in a new tab)'
         return (f'<a class="pub-piece ts" href="{E(pc["url"])}" target="_blank" rel="noopener" style="{style}" aria-label="{E(label)}" data-cursor="Read">'
-                f'<span class="ts-sheet"><img src="img/{pc["sheet"]}.webp" width="{tw}" height="{th}" alt="" loading="lazy" decoding="async"></span>'
+                f'<span class="ts-sheet"><img src="img/{pc["sheet"]}.webp" width="{tw}" height="{th}" alt="" decoding="async" fetchpriority="low"></span>'
                 f'<span class="ts-cap"><span>{E(pc["outlet"])}, {E(pc["date"])}, page {pc["page"]}</span><span>E-paper {OUT}</span></span></a>')
     label = f'Watch the {pc["outlet"]} report on YouTube (opens in a new tab)'
     return (f'<a class="pub-piece tv" href="{E(pc["url"])}" target="_blank" rel="noopener" style="{style}" aria-label="{E(label)}" data-cursor="Watch">'
@@ -432,12 +433,13 @@ def published():
         if st['pin']:
             p = PINS[st['pin']]
             x, y = proj(p['lat'], p['lon'])
-            dot = f'<circle class="loc-ring" cx="{x}" cy="{y}" r="10"/><circle class="loc-dot" cx="{x}" cy="{y}" r="10"/>'
+            dot = f'<circle class="loc-dot" cx="{x}" cy="{y}" r="10"/>'
+            ping = f'<i class="loc-ping" style="left:{x / KE["width"] * 100:.2f}%;top:{y / KE["height"] * 100:.2f}%"></i>'
             c = coord(p['lat'], p['lon']).split(', ')
             read = f'<span class="mono loc-coord">{c[0]}<br>{c[1]}</span>'
         else:
-            dot, read = '', ''
-        loc = (f'<div class="pub-loc"><svg viewBox="0 0 {KE["width"]} {KE["height"]}" aria-hidden="true"><use href="#ke-shape" class="loc-land"/>{dot}</svg>'
+            dot, ping, read = '', '', ''
+        loc = (f'<div class="pub-loc"><span class="loc-map" aria-hidden="true"><svg viewBox="0 0 {KE["width"]} {KE["height"]}"><use href="#ke-shape" class="loc-land"/>{dot}</svg>{ping}</span>'
                f'<p><span class="loc-place">{E(st["place"])}</span>{read}</p></div>')
         cards.append(f'''
     <li class="story-card pub-card" id="{st["id"]}" data-pin="{st["pin"] or ""}">
@@ -820,7 +822,6 @@ def layers(body):
   </div>
 </div>
 <div class="cursor-label" id="cursor-label" aria-hidden="true"></div>
-<div class="grain" aria-hidden="true"></div>
 <script type="application/json" id="site-data">{json.dumps(data, separators=(",", ":")).replace("</", "<\\/")}</script>
 <script src="js/vendor/gsap.min.js"></script>
 <script src="js/vendor/ScrollTrigger.min.js"></script>
@@ -864,6 +865,16 @@ def copy_assets(dst, only=None):
             shutil.copy(f, dst / 'img' / f.name)
 
 
+def version(text, base):
+    """Add ?v=<content hash> to the page's own css, js and photo addresses. vercel.json lets browsers keep those for a
+    year, so a return visit loads from the visitor's own disk; an edited file gets a new address and is fetched at once."""
+    def stamp(m):
+        f = base / m.group(1)
+        assert f.is_file(), f
+        return f'{m.group(0)}?v={hashlib.sha1(f.read_bytes()).hexdigest()[:8]}'
+    return re.sub(r'(?<![\w/.-])((?:css|js|img)/[\w./-]+\.(?:css|js|webp|png|jpg|svg))(?![\w.?-])', stamp, text)
+
+
 BUILD = REPO / '.build'
 
 # 1. full page with self-hosted libraries and fonts, for local checks
@@ -896,11 +907,13 @@ print('wrote .build/preview', sum(1 for _ in PREV.rglob('*') if _.is_file()), 'f
 # 3. public site for Vercel: only finished sections, only the photos it names
 pub = render('public')
 PUB = fresh(REPO / 'public')
-used = set(re.findall(r'img/([\w.-]+\.(?:webp|jpg|png|svg))', pub))
+used = set(re.findall(r'img/([\w.-]+\.(?:webp|jpg|png|svg))', pub + css))
 copy_assets(PUB, only=used)
 missing = used - {f.name for f in (PUB / 'img').iterdir()}
 assert not missing, missing
-(PUB / 'index.html').write_text(pub)
+pub_css = PUB / 'css/site.css'
+pub_css.write_text(re.sub(r'url\("\.\./(img/[\w.-]+)"\)', lambda m: f'url("../{version(m.group(1), PUB)}")', pub_css.read_text()))
+(PUB / 'index.html').write_text(version(pub, PUB))
 (PUB / '404.html').write_text(f'''<!doctype html>
 <html lang="en">
 <head>

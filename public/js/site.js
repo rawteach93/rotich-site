@@ -83,16 +83,18 @@
     addEventListener('pointerdown', go, true); addEventListener('keydown', go, true);
   };
   document.addEventListener('pointerover', (e) => {
-    if (e.pointerType === 'mouse' && e.target.closest('a, button, .chip')) Sound.tick();
+    if (e.pointerType === 'mouse' && !scrolling() && e.target.closest('a, button, .chip')) Sound.tick();
   });
 
   /* ------------------------------------------------------------ smooth scroll */
-  let lenis = null;
+  let lenis = null, lite = false, lastScroll = -1e4;
+  const scrolling = () => performance.now() - lastScroll < 160;
+  const shrinks = []; // the stacked cards' settle-back animations, see setupStacks
   const overlayNode = (n) => n.classList && (n.classList.contains('story-layer') || n.classList.contains('lightbox') || n.classList.contains('palette') || n.classList.contains('menu'));
   if (motion && window.Lenis) {
-    lenis = new Lenis({ lerp: 0.1, smoothWheel: true, prevent: overlayNode });
+    lenis = new Lenis({ lerp: 0.14, smoothWheel: true, prevent: overlayNode });
     if (ST) lenis.on('scroll', ST.update);
-    G.ticker.add((t) => lenis.raf(t * 1000));
+    G.ticker.add((t) => { if (lenis) lenis.raf(t * 1000); });
     G.ticker.lagSmoothing(0);
   }
   const lock = (on) => { if (lenis) { on ? lenis.stop() : lenis.start(); } else { root.style.overflow = on ? 'hidden' : ''; } };
@@ -127,13 +129,19 @@
   const setInert = (on) => { [$('#main'), $('#nav'), $('.foot')].forEach((el) => { if (el) el.inert = on; }); };
 
   /* ------------------------------------------------------------ rolling readouts */
+  const offscreen = new WeakSet();
+  const watch = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => {
+    if (!e.isIntersecting) { offscreen.add(e.target); return; }
+    offscreen.delete(e.target);
+    if (e.target.hasAttribute('data-clock')) tickClock();
+  })) : { observe() {} };
   function morph(el, text) {
     if (!el) return;
     text = String(text);
     const prev = el.dataset.v ?? el.textContent;
     if (prev === text) return;
     el.dataset.v = text;
-    if (!motion || prev.length !== text.length) { el.textContent = text; return; }
+    if (!motion || prev.length !== text.length || offscreen.has(el)) { el.textContent = text; return; }
     let html = '';
     for (let i = 0; i < text.length; i++) {
       html += prev[i] === text[i] ? `<span class="ch">${esc(text[i])}</span>`
@@ -145,8 +153,9 @@
   }
   const clockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const clocks = $$('[data-clock]');
-  const tickClock = () => { const t = clockFmt.format(new Date()); clocks.forEach((c) => morph(c, t)); };
+  const tickClock = () => { const t = clockFmt.format(new Date()); clocks.forEach((c) => { if (!offscreen.has(c)) morph(c, t); }); };
   tickClock(); setInterval(tickClock, 1000);
+  clocks.forEach((c) => watch.observe(c));
 
   /* ------------------------------------------------------------ light meter (simulated from image brightness) */
   const SPEEDS = [8000, 4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4, 2];
@@ -167,6 +176,14 @@
     const frames = heroFrames();
     const ui = { frame: $('#hud-frame'), f: $('#hud-f'), s: $('#hud-s'), ev: $('#hud-ev'), cap: $('#finder-cap'), hint: $('#hud-hint'), mode: $('#hud-mode') };
     if (!fine) ui.hint.textContent = 'Tap to take the next frame';
+    // Only the first frame comes with the page. The rest are fetched once someone reaches for the camera.
+    const got = new Map();
+    const load = (n) => {
+      if (!got.has(n)) { const im = new Image(); im.src = frames[n].src; got.set(n, im.decode ? im.decode().catch(() => {}) : Promise.resolve()); }
+      return got.get(n);
+    };
+    const loadRest = () => frames.reduce((p, f, n) => p.then(() => load(n)), Promise.resolve());
+    [win, $('#strip')].forEach((el) => { if (el) ['pointermove', 'pointerdown', 'focusin'].forEach((t) => el.addEventListener(t, loadRest, { once: true })); });
     let i = 0, W = 1, H = 1, x = 0, y = 0, tx = 0, ty = 0, locked = false, idle = 0, inside = false, busy = false, visible = true, lastMeter = 0, lastKey = '';
     const radius = () => (W < 560 ? 76 : 116);
     const cover = () => { const f = frames[i], s = Math.max(W / f.w, H / f.h), dw = f.w * s, dh = f.h * s; return { dw, dh, ox: (W - dw) / 2, oy: (H - dh) / 2 }; };
@@ -193,8 +210,14 @@
       af.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       sharp.style.setProperty('--fx', x + 'px'); sharp.style.setProperty('--fy', y + 'px');
     }
+    // Refocusing redraws the whole photo, so the camera holds still while the page scrolls or it is off screen.
+    let focus = null, waiting = false;
+    const pull = (to, duration, ease) => { focus = G.to(sharp, { '--fr': to + 'px', duration, ease, overwrite: true }); };
     function loop() {
       if (!visible) return;
+      if (focus && focus.isActive() && scrolling()) focus.pause();
+      if (scrolling()) return;
+      if (focus && focus.paused()) focus.resume();
       const k = motion ? 0.2 : 1;
       if (Math.abs(tx - x) > 0.2 || Math.abs(ty - y) > 0.2) { x += (tx - x) * k; y += (ty - y) * k; place(); }
       const now = performance.now();
@@ -202,20 +225,30 @@
     }
     function lockNow() {
       if (locked) return;
+      if (!visible) { waiting = true; return; }
+      if (scrolling()) { scheduleLock(250); return; }
       locked = true; af.classList.add('is-locked'); morph(ui.mode, 'AF-S');
-      if (motion) G.to(sharp, { '--fr': restRadius() + 'px', duration: inside ? 0.6 : 1.1, ease: inside ? 'power3.out' : 'power2.inOut', overwrite: true }); else measure();
+      if (motion) pull(restRadius(), inside ? 0.6 : 1.1, inside ? 'power3.out' : 'power2.inOut'); else measure();
       Sound.beep();
     }
     function unlock() {
       if (!locked) return;
       locked = false; af.classList.remove('is-locked'); morph(ui.mode, 'AF-C');
-      if (motion) G.to(sharp, { '--fr': radius() + 'px', duration: 0.35, ease: 'power3.out', overwrite: true }); else measure();
+      if (motion) pull(radius(), 0.35, 'power3.out'); else measure();
     }
     const scheduleLock = (ms) => { clearTimeout(idle); idle = setTimeout(lockNow, ms); };
     const toLocal = (e) => { const r = win.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     win.addEventListener('pointermove', (e) => { const p = toLocal(e); tx = p.x; ty = p.y; inside = true; unlock(); scheduleLock(420); });
     win.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { const p = toLocal(e); tx = p.x; ty = p.y; } });
-    win.addEventListener('pointerleave', () => { inside = false; const p = focusPoint(); tx = p.x; ty = p.y; unlock(); scheduleLock(700); });
+    // back to the resting focus once the pointer has left and the page is still
+    function relax() {
+      clearTimeout(idle);
+      if (inside) return;
+      if (!visible) { waiting = true; return; }
+      if (scrolling()) { idle = setTimeout(relax, 200); return; }
+      const p = focusPoint(); tx = p.x; ty = p.y; unlock(); scheduleLock(700);
+    }
+    win.addEventListener('pointerleave', () => { inside = false; relax(); });
     win.addEventListener('click', shoot);
 
     function swap(next) {
@@ -237,8 +270,9 @@
       unlock();
       G.to(curtains, { scaleY: 1, duration: 0.075, ease: 'power2.inOut', onComplete: () => {
         swap(next);
-        const ready = sharp.decode ? sharp.decode().catch(() => {}) : Promise.resolve();
-        Promise.race([ready, new Promise((r) => setTimeout(r, 160))]).then(() => {
+        // the shutter stays closed until the photo is in, like a slow exposure, but never for long
+        const ready = load(next).then(() => (sharp.decode ? sharp.decode().catch(() => {}) : null));
+        Promise.race([ready, new Promise((r) => setTimeout(r, 1200))]).then(() => {
           Sound.advance();
           G.to(curtains, { scaleY: 0, duration: 0.18, ease: 'power3.out', delay: 0.03 });
           G.fromTo(flash, { opacity: 0.32 }, { opacity: 0, duration: 0.4, ease: 'power2.out', onComplete: () => { busy = false; } });
@@ -248,27 +282,55 @@
     }
     stripBtns.forEach((b) => b.addEventListener('click', () => shoot(null, +b.dataset.frame)));
     new ResizeObserver(() => { measure(); if (!inside) { const p = focusPoint(); tx = x = p.x; ty = y = p.y; place(); } }).observe(win);
-    new IntersectionObserver(([en]) => { visible = en.isIntersecting; }).observe(win);
+    new IntersectionObserver((es) => { visible = es[es.length - 1].isIntersecting; if (visible && waiting) { waiting = false; relax(); } }).observe(win);
     measure();
     sharp.style.setProperty('--fr', full() + 'px');
     const p0 = focusPoint(); x = tx = p0.x; y = ty = p0.y; place(); updateMeter(true);
     if (G) G.ticker.add(loop); else (function raf() { loop(); requestAnimationFrame(raf); })();
     return {
-      ready() { frames.forEach((f) => { const im = new Image(); im.src = f.src; }); if (motion) G.to(af, { opacity: 1, duration: 0.4 }); else af.style.opacity = 1; scheduleLock(500); },
+      ready() { if (motion) G.to(af, { opacity: 1, duration: 0.4 }); else af.style.opacity = 1; scheduleLock(500); },
       lockNow,
     };
   })();
 
   /* ------------------------------------------------------------ navigation */
   const nav = $('#nav'), navBar = $('#nav-progress');
-  let lastY = scrollY;
+  const boards = $$('.pub-stack');
+  let lastY = scrollY, maxY = 1, settle = 0;
+  // the page's height is measured when it changes, not on every scrolled frame
+  const measurePage = () => { maxY = Math.max(1, root.scrollHeight - innerHeight); };
+  measurePage(); addEventListener('resize', measurePage);
+  if ('ResizeObserver' in window) new ResizeObserver(measurePage).observe(document.body);
+  const settled = () => { if (scrolling()) { settle = setTimeout(settled, 160); return; } settle = 0; boards.forEach((b) => b.classList.remove('is-scrolling')); };
   function onScroll(y, dir) {
-    const max = root.scrollHeight - innerHeight;
-    navBar.style.transform = `scaleX(${max > 0 ? Math.min(1, y / max) : 0})`;
-    nav.classList.toggle('is-hidden', dir > 0 && y > 240 && !menuOpen);
+    lastScroll = performance.now(); lastY = y;
+    if (!settle) { boards.forEach((b) => b.classList.add('is-scrolling')); settle = setTimeout(settled, 160); }
+    const hide = dir > 0 && y > 240 && !menuOpen;
+    nav.classList.toggle('is-hidden', hide);
+    if (!hide) navBar.style.transform = `scaleX(${Math.min(1, y / maxY).toFixed(4)})`;
   }
+  const nativeScroll = () => { const y = scrollY; if (y !== lastY) onScroll(y, y > lastY ? 1 : -1); };
   if (lenis) lenis.on('scroll', (l) => onScroll(l.scroll, l.direction));
-  else addEventListener('scroll', () => { const y = scrollY; onScroll(y, y > lastY ? 1 : -1); lastY = y; }, { passive: true });
+  else addEventListener('scroll', nativeScroll, { passive: true });
+
+  /* ------------------------------------------------------------ keep up on slower machines
+     If frames keep arriving late while someone scrolls, hand scrolling back to the browser and let the cards simply stack. */
+  function goLite() {
+    lite = true; root.classList.add('is-lite');
+    if (lenis) { lenis.destroy(); lenis = null; addEventListener('scroll', nativeScroll, { passive: true }); }
+    shrinks.splice(0).forEach((tl) => { tl.scrollTrigger.kill(); tl.progress(0).kill(); });
+  }
+  if (motion) {
+    let n = 0, sum = 0;
+    const gauge = (t, dt) => {
+      if (!scrolling() || document.hidden) return;
+      sum += Math.min(dt, 120); n++;
+      if (n < 45) return;
+      if (sum / n > 34) { G.ticker.remove(gauge); goLite(); }
+      n = sum = 0;
+    };
+    G.ticker.add(gauge);
+  }
   const navLinks = $$('.nav-links a');
   if (ST) navLinks.forEach((a) => {
     const s = $(a.getAttribute('href'));
@@ -299,21 +361,22 @@
     if (!motion) { intro.remove(); Finder.ready(); return Promise.resolve(); }
     lock(true);
     const returning = store.get('rotich-entered') === '1';
-    const shots = $$('img', $('#intro-frame')), count = $('#intro-count');
-    const frames = heroFrames();
-    let done = 0;
-    const total = frames.length + 1, prog = { v: 0 };
-    const bump = () => { done++; G.to(prog, { v: (done / total) * 100, duration: 0.45, ease: 'power2.out', overwrite: true, onUpdate: () => { count.textContent = Math.round(prog.v); } }); };
-    const loads = frames.map((f) => new Promise((res) => { const im = new Image(); im.onload = im.onerror = () => { bump(); res(); }; im.src = f.src; }));
-    loads.push((document.fonts ? document.fonts.ready : Promise.resolve()).then(bump));
-    let k = 0;
-    shots[0].classList.add('on');
-    const burst = setInterval(() => { shots[k].classList.remove('on'); k = (k + 1) % shots.length; shots[k].classList.add('on'); Sound.tick(); }, 130);
+    // One photo. It pulls into focus while it and the type arrive, and nothing else is waited for.
+    const shot = $('img', $('#intro-frame')), count = $('#intro-count'), prog = { v: 0 };
+    const show = () => {
+      const left = 100 - prog.v;
+      count.textContent = Math.round(prog.v);
+      shot.style.filter = left > 0.5 ? `blur(${(left * 0.11).toFixed(1)}px)` : 'none';
+      shot.style.transform = `scale(${(1 + left * 0.0011).toFixed(4)})`;
+    };
+    const run = (v, duration, ease) => G.to(prog, { v, duration, ease, overwrite: true, onUpdate: show });
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    return Promise.race([Promise.all([...loads, wait(returning ? 450 : 1300)]), wait(6000)]).then(() => new Promise((resolve) => {
-      G.to(prog, { v: 100, duration: 0.25, overwrite: true, onUpdate: () => { count.textContent = Math.round(prog.v); } });
-      clearInterval(burst);
-      shots.forEach((im, n) => im.classList.toggle('on', n === 0));
+    show(); run(35, 2.5, 'power2.out');
+    const photo = shot.decode ? shot.decode().catch(() => {}) : Promise.resolve();
+    photo.then(() => { if (prog.v < 90) run(90, returning ? 0.3 : 0.85, 'power2.out'); });
+    const type = document.fonts ? document.fonts.ready : Promise.resolve();
+    return Promise.race([Promise.all([photo, type, wait(returning ? 300 : 900)]), wait(5000)]).then(() => new Promise((resolve) => {
+      run(100, 0.25, 'none');
       let entered = false;
       const enter = (withSound) => {
         if (entered) return;
@@ -326,7 +389,8 @@
       if (returning) { if (store.get('rotich-sound') === '1') armSound(); setTimeout(() => enter(false), 200); return; }
       const box = $('#intro-enter');
       box.hidden = false;
-      G.from(box.children, { y: 14, opacity: 0, duration: 0.7, stagger: 0.07, ease: 'expo.out' });
+      G.set(box.children, { transition: 'none' }); // the buttons' own press transition would fight this and leave one sitting low
+      G.fromTo(box.children, { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, stagger: 0.07, ease: 'expo.out', clearProps: 'transform,opacity,transition' });
       box.addEventListener('click', (e) => { const b = e.target.closest('[data-enter]'); if (b) enter(b.dataset.enter === 'sound'); });
       $('[data-enter]', box).focus({ preventScroll: true });
     }));
@@ -385,18 +449,36 @@
         G.to(chips, { opacity: 1, scale: 1, y: 0, duration: 0.8, ease: 'back.out(2)', stagger: 0.09, clearProps: 'transform', onComplete: () => chips.forEach((c) => c.classList.add('bob')) });
       } });
     }
-    // story chapters stack: the one underneath settles back as the next slides over it
-    const mq = matchMedia('(min-width: 900px) and (min-height: 660px)');
-    if (mq.matches) {
-      const cards = $$('.story-card');
-      cards.forEach((card, k) => {
-        const next = cards[k + 1];
-        if (!next) return;
-        G.timeline({ scrollTrigger: { trigger: next, start: 'top bottom', end: 'top top+=100', scrub: true } })
-          .to($('.story-inner', card), { scale: 0.93, ease: 'none' }, 0)
-          .to($('.veil', card), { opacity: 0.42, ease: 'none' }, 0);
+  }
+
+  /* ------------------------------------------------------------ stacked cards
+     The card underneath settles back as the next slides over it. Once it is fully behind, it isn't drawn at all. */
+  function setupStacks() {
+    if (!G || !ST) return;
+    $$('.story-stack').forEach((list) => list.addEventListener('focusin', (e) => { // tabbing back into a covered card brings it up
+      const card = e.target.closest('.story-card');
+      if (card && card.id && card.classList.contains('is-covered')) scrollToTarget('#' + card.id);
+    }));
+    G.matchMedia().add('(min-width: 900px) and (min-height: 660px)', () => {
+      const lists = $$('.story-stack');
+      lists.forEach((list) => {
+        list.classList.add('is-stacking');
+        const cards = $$('.story-card', list);
+        cards.forEach((card, k) => {
+          const next = cards[k + 1];
+          if (!next) return;
+          const stuck = 'top top+=' + ((parseFloat(getComputedStyle(card).top) || 0) + 1); // the point where next has fully covered card
+          if (motion && !lite) shrinks.push(G.timeline({ scrollTrigger: { trigger: next, start: 'top bottom', end: stuck, scrub: true } })
+            .to($('.story-inner', card), { scale: 0.93, ease: 'none' }, 0)
+            .to($('.veil', card), { opacity: 0.42, ease: 'none' }, 0));
+          ST.create({ trigger: next, start: stuck, onEnter: () => card.classList.add('is-covered'), onLeaveBack: () => card.classList.remove('is-covered') });
+        });
       });
-    }
+      return () => {
+        shrinks.length = 0;
+        lists.forEach((list) => { list.classList.remove('is-stacking'); $$('.is-covered', list).forEach((c) => c.classList.remove('is-covered')); });
+      };
+    });
   }
 
   /* ------------------------------------------------------------ dialogs share these */
@@ -705,8 +787,9 @@
       if (place) place.textContent = p.dataset.place;
       morph(coordEl, p.dataset.coord);
     };
-    const activate = (key) => {
-      active = pins.find((p) => p.dataset.pin === key) || null;
+    const activate = (card) => {
+      active = (card && pins.find((p) => p.dataset.pin === card.dataset.pin)) || null;
+      cards.forEach((c) => c.classList.toggle('is-current', c === card));
       pins.forEach((p) => p.classList.toggle('is-active', p === active));
       say(active);
     };
@@ -722,15 +805,18 @@
       else {
         const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { map.classList.add('is-drawn'); io.disconnect(); } }, { threshold: 0.4 });
         io.observe(map);
+        new IntersectionObserver(([en]) => map.classList.toggle('is-live', en.isIntersecting)).observe(map); // pins only pulse on screen
+        watch.observe(coordEl);
       }
     }
     // the card on top of the stack lights its pin
     if (ST) cards.forEach((card, k) => {
-      ST.create({ trigger: card, start: 'top 55%', onEnter: () => activate(card.dataset.pin), onLeaveBack: () => activate(k ? cards[k - 1].dataset.pin : null) });
+      ST.create({ trigger: card, start: 'top 55%', onEnter: () => activate(card), onLeaveBack: () => activate(cards[k - 1] || null) });
     });
     // clippings lie at different heights on the light table, so they drift apart as the pointer moves
     if (fine && motion) $$('.pub-board').forEach((b) => {
       b.addEventListener('pointermove', (e) => {
+        if (scrolling()) return;
         const r = b.getBoundingClientRect();
         b.style.setProperty('--px', ((e.clientX - r.left) / r.width - 0.5).toFixed(3));
         b.style.setProperty('--py', ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
@@ -739,9 +825,9 @@
     });
     // pieces drop onto the board the first time it comes up
     if (motion && ST) $$('.pub-board').forEach((b) => {
-      const ps = $$('.pub-piece', b);
-      G.set(ps, { '--drop': 1 });
-      ST.create({ trigger: b, start: 'top 78%', once: true, onEnter: () => G.to(ps, { '--drop': 0, duration: 1.1, ease: 'expo.out', stagger: 0.09 }) });
+      $$('.pub-piece', b).forEach((p, n) => p.style.setProperty('--n', n));
+      b.classList.add('is-set');
+      ST.create({ trigger: b, start: 'top 78%', once: true, onEnter: () => b.classList.add('is-in') });
     });
   })();
 
@@ -867,6 +953,7 @@
   /* ------------------------------------------------------------ start */
   renderSound();
   setupReveals();
+  setupStacks();
   runIntro().then(() => {
     const id = location.hash.slice(1);
     if (Story.has(id)) Story.open(id, null);

@@ -42,7 +42,7 @@ for slug, (f, box, alt, grid) in OWN.items():
         src = src.crop(box)
     w, h = src.size
     rec = {'alt': alt, 'by': None, 'page': None, 'licence': 'own'}
-    for tag, edge, q in (('l', 1600, 80), ('m', 720, 74)):
+    for tag, edge, q in (('l', 1600, 80), ('m', 720, 74)) + ((('s', 168, 74),) if grid else ()):  # s: the front page's thumbnails
         im = src.copy()
         im.thumbnail((edge, edge), Image.LANCZOS)
         im.save(f'{OUT}/{slug}-{tag}.webp', 'WEBP', quality=q, method=4)
