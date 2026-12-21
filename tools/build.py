@@ -18,8 +18,11 @@ E = lambda s: html.escape(str(s), quote=True)
 
 NAME = 'Rotich Kiptum'
 LEGAL_NAME = 'George Kiptum Rotich'  # only in the structured data, so people searching the CV name still find the site
-EMAIL = 'george.rotich.gr@gmail.com'
-EMAILS = [EMAIL, 'rotich@jewelfilms.co.ke']
+# Contact addresses are never stored here. The page carries placeholders, and tools/inject.js swaps in the real
+# addresses when Vercel builds the site, from the SITE_EMAILS environment variable Rotich set in the Vercel project.
+# Everything that shows an address is wrapped in <!--email--> markers, so it can be left out if the variable is missing.
+EMAILS = ['{{EMAIL_1}}', '{{EMAIL_2}}']
+EMAIL = EMAILS[0]
 SITE_URL = 'https://rotich.co.ke'
 KE = json.loads((TOOLS / 'kenya.json').read_text())  # from kenya.py: Natural Earth outline, lon/lat frame
 TEARS = json.loads((TOOLS / 'tears.json').read_text())  # from own.py: newspaper pages, kept small
@@ -307,7 +310,7 @@ def nav():
 </header>
 <div class="menu" id="menu" hidden>
   <nav class="menu-links" aria-label="Menu">{menu}</nav>
-  <div class="menu-foot"><span>Nairobi <time class="mono" data-clock>--:--:--</time></span><a href="mailto:{EMAIL}">{EMAIL}</a></div>
+  <div class="menu-foot"><span>Nairobi <time class="mono" data-clock>--:--:--</time></span><!--email--><a href="mailto:{EMAIL}">{EMAIL}</a><!--/email--></div>
 </div>
 '''
 
@@ -711,9 +714,9 @@ def contact():
   <div class="wrap">
     <h2 class="contact-title" id="contact-title">Say hello.</h2>
     <p class="contact-lede" data-fade>For commissions, collaborations, creative director roles, or a story you think I should see.</p>
-    <div class="mails" data-fade>{"".join(f'''
+    <!--email--><div class="mails" data-fade>{"".join(f'''
       <div class="mail"><a class="mail-link" href="mailto:{m}">{m}</a><button class="btn btn-line btn-sm" type="button" data-copy="{m}" aria-label="Copy {m}">Copy</button></div>''' for m in EMAILS)}
-    </div>
+    </div><!--/email-->
     <div class="contact-grid">
       <ul class="links">{"".join(f'<li><a href="{E(u)}" target="_blank" rel="noopener me">{E(t)}</a></li>' for t, u in SOCIAL)}
       </ul>

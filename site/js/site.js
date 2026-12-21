@@ -5,7 +5,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const root = document.documentElement;
-  const data = JSON.parse($('#site-data').textContent);
+  const data = window.__SITE_DATA || JSON.parse($('#site-data').textContent);
+  const heroFrames = () => window.__FRAMES || JSON.parse($('#finder').dataset.frames);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const G = window.gsap;
@@ -163,7 +164,7 @@
     if (!fig) return { ready() {}, lockNow() {} };
     const win = $('#finder-window'), blur = $('.finder-blur', win), sharp = $('.finder-sharp', win), af = $('#af');
     const curtains = $$('.shutter i', win), flash = $('.flash', win);
-    const frames = JSON.parse(fig.dataset.frames);
+    const frames = heroFrames();
     const ui = { frame: $('#hud-frame'), f: $('#hud-f'), s: $('#hud-s'), ev: $('#hud-ev'), cap: $('#finder-cap'), hint: $('#hud-hint'), mode: $('#hud-mode') };
     if (!fine) ui.hint.textContent = 'Tap to take the next frame';
     let i = 0, W = 1, H = 1, x = 0, y = 0, tx = 0, ty = 0, locked = false, idle = 0, inside = false, busy = false, visible = true, lastMeter = 0, lastKey = '';
@@ -299,7 +300,7 @@
     lock(true);
     const returning = store.get('rotich-entered') === '1';
     const shots = $$('img', $('#intro-frame')), count = $('#intro-count');
-    const frames = JSON.parse($('#finder').dataset.frames);
+    const frames = heroFrames();
     let done = 0;
     const total = frames.length + 1, prog = { v: 0 };
     const bump = () => { done++; G.to(prog, { v: (done / total) * 100, duration: 0.45, ease: 'power2.out', overwrite: true, onUpdate: () => { count.textContent = Math.round(prog.v); } }); };
@@ -332,7 +333,7 @@
   }
   function reveal(intro, resolve) {
     const frame = $('#intro-frame'), from = frame.getBoundingClientRect(), to = $('#finder-window').getBoundingClientRect();
-    const first = JSON.parse($('#finder').dataset.frames)[0];
+    const first = heroFrames()[0];
     const shot = document.createElement('div');
     shot.className = 'intro-shot';
     shot.innerHTML = `<img src="${esc(first.src)}" alt="">`;
