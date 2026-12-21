@@ -1,0 +1,5 @@
+# Only public/, tools/inject.js and vercel.json are needed on Vercel
+/site
+/.build
+/.github
+README.md

@@ -1,0 +1,32 @@
+# Deploys the site to Vercel on every push to main.
+# Needs one repository secret, VERCEL_TOKEN (a Vercel access token for the rotichbuilder team).
+# Vercel then runs the build step from vercel.json, which adds the contact addresses from SITE_EMAILS.
+name: Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: team_fWPpMj18DSrHAejgrJ1WpNE2
+      VERCEL_PROJECT_ID: prj_8FufNXS3BSG9ATCmcCGfjv3xOVnc
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Waiting for the VERCEL_TOKEN secret
+        if: env.VERCEL_TOKEN == ''
+        run: echo "::notice::Add the VERCEL_TOKEN repository secret, then push again to deploy."
+      - name: Deploy to production
+        if: env.VERCEL_TOKEN != ''
+        run: npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN"

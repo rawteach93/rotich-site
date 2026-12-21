@@ -21,9 +21,5 @@ address blocks are left out and the site still builds.
 
 1. Change content in `tools/build.py`, or styles and behaviour in `site/`.
 2. Run `python3 -I tools/build.py`. It rewrites `public/` and two local check folders in `.build/` (not committed).
-3. Commit and push. Once the repository is connected to the Vercel project, every push to `main` deploys to rotich.co.ke.
-
-Until then, `tools/slim.py` makes a lighter copy for uploading straight to Vercel (each uploaded file must stay
-under 48 KB, so libraries and fonts come from CDNs and the larger photos are re-encoded smaller).
-
-The public build leaves out sections that still use stand-in photos (Photographs, The edit, Design) and any notes meant for Rotich. They come back once his own work replaces the stand-ins.
+3. Commit and push. GitHub Actions (`.github/workflows/deploy.yml`) deploys every push to `main` to rotich.co.ke,
+   using the `VERCEL_TOKEN` repository secret.
